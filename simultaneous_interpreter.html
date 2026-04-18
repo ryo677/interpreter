@@ -1,0 +1,1110 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>同時通訳 & マインドマップ</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.8.5/d3.min.js"></script>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --card: #161b22;
+      --card2: #1c2128;
+      --accent: #4493f8;
+      --accent2: #a371f7;
+      --success: #3fb950;
+      --warning: #d29922;
+      --danger: #f85149;
+      --text: #e6edf3;
+      --subtext: #7d8590;
+      --border: #30363d;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, 'Segoe UI', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 20px;
+      max-width: 1200px;
+      margin: 0 auto;
+    }
+
+    /* ── Header ── */
+    .header {
+      text-align: center;
+      padding: 24px 0 20px;
+    }
+    .header h1 {
+      font-size: 1.7rem;
+      font-weight: 700;
+      background: linear-gradient(90deg, var(--accent), var(--accent2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      margin-bottom: 6px;
+    }
+    .header p { color: var(--subtext); font-size: 0.88rem; }
+
+    /* ── Cards ── */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 20px;
+      margin-bottom: 14px;
+    }
+    .card-title {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--subtext);
+      margin-bottom: 10px;
+    }
+
+    /* ── Setup ── */
+    .setup-grid {
+      display: flex;
+      gap: 14px;
+      flex-wrap: wrap;
+      align-items: flex-end;
+    }
+    .field { display: flex; flex-direction: column; gap: 5px; }
+    .field label { font-size: 0.73rem; color: var(--subtext); text-transform: uppercase; letter-spacing: 0.05em; }
+    .field input, .field select {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      color: var(--text);
+      padding: 8px 11px;
+      font-size: 0.88rem;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    .field input { min-width: 260px; }
+    .field input:focus, .field select:focus { border-color: var(--accent); }
+    .api-tip {
+      font-size: 0.75rem;
+      color: var(--subtext);
+      margin-top: 4px;
+    }
+    .api-tip a { color: var(--accent); text-decoration: none; }
+    .api-tip a:hover { text-decoration: underline; }
+
+    /* ── Buttons ── */
+    .btn {
+      display: inline-flex; align-items: center; gap: 7px;
+      padding: 9px 18px;
+      border-radius: 8px; border: none;
+      font-size: 0.88rem; font-weight: 600;
+      cursor: pointer; transition: all 0.15s;
+      white-space: nowrap;
+    }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    .btn-green  { background: var(--success); color: #0d1117; }
+    .btn-green:hover:not(:disabled)  { filter: brightness(1.15); }
+
+    .btn-red    { background: var(--danger);  color: #fff; }
+    .btn-red:hover:not(:disabled)    { filter: brightness(1.1); }
+
+    .btn-blue   { background: var(--accent);  color: #fff; }
+    .btn-blue:hover:not(:disabled)   { filter: brightness(1.1); }
+
+    .btn-purple { background: var(--accent2); color: #fff; }
+    .btn-purple:hover:not(:disabled) { filter: brightness(1.1); }
+
+    .btn-ghost  { background: var(--card2); border: 1px solid var(--border); color: var(--text); }
+    .btn-ghost:hover:not(:disabled)  { background: var(--border); }
+
+    .btn-sm { padding: 6px 12px; font-size: 0.8rem; }
+
+    /* Recording pulse */
+    @keyframes rec-pulse {
+      0%,100% { box-shadow: 0 0 0 0 rgba(248,81,73,0.5); }
+      50%      { box-shadow: 0 0 0 8px rgba(248,81,73,0); }
+    }
+    .btn-red.pulsing { animation: rec-pulse 1.4s infinite; }
+
+    /* ── Controls bar ── */
+    .controls-bar {
+      display: flex; gap: 10px; flex-wrap: wrap; align-items: center;
+      margin-bottom: 8px;
+    }
+    .status-badge {
+      font-size: 0.78rem; padding: 4px 11px;
+      border-radius: 20px; background: var(--card2);
+      border: 1px solid var(--border); color: var(--subtext);
+    }
+    .status-badge.on  { background: rgba(63,185,80,0.12); border-color: var(--success); color: var(--success); }
+    .status-badge.err { background: rgba(248,81,73,0.12); border-color: var(--danger);  color: var(--danger); }
+
+    .hint { font-size: 0.77rem; color: var(--subtext); margin-top: 6px; }
+
+    /* ── Two-column panels ── */
+    .panels {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 14px;
+      margin-bottom: 14px;
+    }
+    @media(max-width:700px){ .panels { grid-template-columns: 1fr; } }
+
+    .panel-head {
+      display: flex; justify-content: space-between; align-items: center;
+      margin-bottom: 8px;
+    }
+    .panel-head span:first-child { font-size: 0.78rem; color: var(--subtext); text-transform: uppercase; letter-spacing:.05em; }
+    .panel-head .badge { font-size: 0.72rem; color: var(--subtext); }
+
+    .textbox {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      min-height: 200px;
+      max-height: 320px;
+      overflow-y: auto;
+      font-size: 0.92rem;
+      line-height: 1.75;
+      white-space: pre-wrap;
+    }
+    .textbox .placeholder { color: var(--subtext); font-style: italic; }
+    .textbox .interim { color: var(--subtext); }
+
+    /* Manual text input */
+    .manual-input-wrap {
+      display: flex; gap: 8px; margin-top: 8px;
+    }
+    .manual-input-wrap textarea {
+      flex: 1;
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; color: var(--text);
+      padding: 8px 11px; font-size: 0.88rem; resize: vertical;
+      min-height: 60px; outline: none; font-family: inherit;
+    }
+    .manual-input-wrap textarea:focus { border-color: var(--accent); }
+
+    /* Summary */
+    .summary-text {
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px 14px;
+      font-size: 0.9rem; line-height: 1.7; min-height: 70px;
+      white-space: pre-wrap;
+    }
+
+    /* ── Tabs ── */
+    .tabs { display: flex; gap: 7px; margin-bottom: 12px; }
+    .tab {
+      padding: 7px 18px; border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--bg); color: var(--subtext);
+      cursor: pointer; font-size: 0.84rem; transition: all .15s;
+    }
+    .tab.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+
+    /* ── Mind Map ── */
+    .mindmap-wrap {
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 8px; overflow: hidden; position: relative;
+    }
+    .mindmap-placeholder {
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; height: 320px;
+      color: var(--subtext); gap: 8px;
+    }
+    .mindmap-placeholder .icon { font-size: 2.5rem; }
+    .mindmap-placeholder p { font-size: 0.85rem; }
+    .mindmap-svg { width: 100%; height: 520px; display: block; }
+
+    /* D3 */
+    .mm-link { fill: none; stroke-opacity: 0.45; stroke-width: 1.6; }
+    .mm-node text { fill: var(--text); font-family: -apple-system, 'Segoe UI', sans-serif; }
+    .mm-node circle { stroke: var(--bg); stroke-width: 2.5; }
+
+    /* Save row */
+    .save-row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+    /* Spinner */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spin {
+      display: inline-block; width: 13px; height: 13px;
+      border: 2px solid var(--border); border-top-color: var(--accent);
+      border-radius: 50%; animation: spin 0.7s linear infinite;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <h1>🌐 同時通訳 &amp; マインドマップ</h1>
+    <p>インド出張サポートツール — リアルタイム翻訳・要約・マインドマップ生成・保存</p>
+  </div>
+
+  <!-- ① Setup -->
+  <div class="card">
+    <div class="card-title">セットアップ</div>
+    <div class="setup-grid">
+      <div class="field">
+        <label>Gemini API Key</label>
+        <input type="password" id="apiKey" placeholder="AIzaSy..." autocomplete="off" />
+        <div class="api-tip">
+          キーは <a href="https://aistudio.google.com/app/apikey" target="_blank">Google AI Studio</a> で取得 ※個人のGmailアカウントで作成してください
+        </div>
+        <div class="api-tip" style="margin-top:4px; color:#d29922;">
+          📱 iPhone/iPad: <a href="https://pages.github.com" target="_blank">GitHub Pages</a> などhttps://〜のURLで開く必要があります（ローカルファイルではマイク不可）
+        </div>
+      </div>
+      <div class="field">
+        <label>話している言語</label>
+        <select id="inputLang" onchange="onLangChange()">
+          <option value="ja-JP">🇯🇵 日本語（→英語に翻訳）</option>
+          <option value="en-US">🇺🇸 英語（→日本語に翻訳）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>使用モデル</label>
+        <select id="modelName">
+          <option value="gemini-2.5-flash-preview-04-17">gemini-2.5-flash-preview-04-17（推奨）</option>
+          <option value="gemini-2.5-pro-preview-03-25">gemini-2.5-pro-preview（高精度）</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>自動翻訳タイミング</label>
+        <select id="autoDelay">
+          <option value="8000">8秒の無音で翻訳（推奨）</option>
+          <option value="15000">15秒の無音で翻訳</option>
+          <option value="30000">30秒の無音で翻訳</option>
+          <option value="0">自動翻訳しない</option>
+        </select>
+      </div>
+    </div>
+  </div>
+
+  <!-- ①-b 用語集 -->
+  <div class="card">
+    <div class="card-title" style="cursor:pointer; display:flex; justify-content:space-between;" onclick="toggleGlossary()">
+      <span>📚 専門用語集（登録しておくと翻訳・補正の精度が上がります）</span>
+      <span id="glossaryToggleIcon">▼</span>
+    </div>
+    <div id="glossaryPanel">
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+        <input id="termJa" placeholder="日本語（例：受注管理）" style="background:var(--bg);border:1px solid var(--border);border-radius:7px;color:var(--text);padding:7px 10px;font-size:0.85rem;flex:1;min-width:140px;outline:none;" />
+        <input id="termEn" placeholder="English (e.g. Order Management)" style="background:var(--bg);border:1px solid var(--border);border-radius:7px;color:var(--text);padding:7px 10px;font-size:0.85rem;flex:1;min-width:180px;outline:none;" />
+        <input id="termNote" placeholder="メモ（任意）" style="background:var(--bg);border:1px solid var(--border);border-radius:7px;color:var(--text);padding:7px 10px;font-size:0.85rem;width:120px;outline:none;" />
+        <button class="btn btn-ghost btn-sm" onclick="addTerm()">＋ 追加</button>
+      </div>
+      <div id="termList" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      <div style="font-size:0.75rem;color:var(--subtext);margin-top:8px;">💡 登録した用語は翻訳プロンプトに自動で含まれます。「文字起こし補正」で誤認識も修正できます。</div>
+    </div>
+  </div>
+
+  <!-- ② Controls -->
+  <div class="card">
+    <div class="controls-bar">
+      <button class="btn btn-green" id="recordBtn" onclick="toggleRecording()">🎤 録音開始</button>
+      <button class="btn btn-blue"   id="transBtn"  onclick="doTranslate()"     disabled>🔄 今すぐ翻訳</button>
+      <button class="btn btn-ghost"  id="fixBtn"    onclick="doFix()"           disabled>📝 文字起こし補正</button>
+      <button class="btn btn-purple" id="mmBtn"     onclick="doMindMap()"       disabled>🗺️ 要約＆マインドマップ</button>
+      <button class="btn btn-ghost"  onclick="clearAll()">🗑️ クリア</button>
+      <button class="btn btn-ghost btn-sm" onclick="testApi()" style="border:1px dashed #7d8590;">🔑 APIテスト</button>
+      <span class="status-badge" id="statusBadge">待機中</span>
+    </div>
+    <div class="hint">💡 テキストを手動で貼り付けることもできます（下のテキストエリアを使用）</div>
+  </div>
+
+  <!-- ③ Transcript + Translation -->
+  <div class="panels">
+    <div class="card" style="margin-bottom:0;">
+      <div class="panel-head">
+        <span id="origLabel">📝 原文（日本語）</span>
+        <span class="badge" id="charCount">0 文字</span>
+      </div>
+      <div class="textbox" id="transcriptBox">
+        <span class="placeholder">ここに音声文字起こしが表示されます…</span>
+      </div>
+      <div class="manual-input-wrap">
+        <textarea id="manualInput" placeholder="テキストをここに貼り付けて「追加」ボタンを押すことも可能です"></textarea>
+        <button class="btn btn-ghost btn-sm" onclick="addManualText()" style="height:fit-content; margin-top:auto;">追加</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:0;">
+      <div class="panel-head">
+        <span id="transLabel">🌐 翻訳（英語）</span>
+        <span class="badge" id="transStatus"></span>
+      </div>
+      <div class="textbox" id="translationBox">
+        <span class="placeholder">翻訳結果がここに表示されます…</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ④ Summary -->
+  <div class="card">
+    <div class="panel-head">
+      <span class="card-title" style="margin:0;">📋 要約</span>
+      <span id="summaryStatus" style="font-size:0.77rem; color:var(--subtext);"></span>
+    </div>
+    <div class="summary-text" id="summaryBox">
+      <span style="color:var(--subtext); font-style:italic;">「要約＆マインドマップ」ボタンを押すと、日英の要約が表示されます…</span>
+    </div>
+  </div>
+
+  <!-- ⑤ Mind Map -->
+  <div class="card">
+    <div class="panel-head" style="margin-bottom:10px;">
+      <span class="card-title" style="margin:0;">🗺️ マインドマップ</span>
+    </div>
+
+    <div class="tabs">
+      <div class="tab active" id="tabJa" onclick="switchTab('ja')">🇯🇵 日本語</div>
+      <div class="tab" id="tabEn" onclick="switchTab('en')">🇺🇸 English</div>
+    </div>
+
+    <div class="mindmap-wrap">
+      <div class="mindmap-placeholder" id="mmPlaceholder">
+        <div class="icon">🗺️</div>
+        <p>マインドマップはまだ生成されていません</p>
+        <p style="font-size:0.78rem;">録音・入力後に「要約＆マインドマップ」ボタンを押してください</p>
+      </div>
+      <svg class="mindmap-svg" id="mmSvg" style="display:none;"></svg>
+    </div>
+
+    <div class="save-row">
+      <button class="btn btn-ghost btn-sm" id="saveSvgBtn" onclick="saveSvg()" disabled>💾 マインドマップをSVGで保存</button>
+      <button class="btn btn-ghost btn-sm" onclick="saveHtml()">🌐 マインドマップをHTMLで保存</button>
+      <button class="btn btn-ghost btn-sm" onclick="saveSession()">📥 セッション全体をJSONで保存</button>
+    </div>
+  </div>
+
+<script>
+// ════════════════════════════════════════════════
+//  STATE
+// ════════════════════════════════════════════════
+let recognition     = null;
+let isRecording     = false;
+let finalText       = '';
+let autoTimer       = null;
+let mmDataJa        = null;
+let mmDataEn        = null;
+let currentTab      = 'ja';
+let lastTranslation = '';
+let lastTranslatedText = '';
+
+// ════════════════════════════════════════════════
+//  GLOSSARY
+// ════════════════════════════════════════════════
+let glossary = JSON.parse(localStorage.getItem('interpreterGlossary') || '[]');
+
+function toggleGlossary() {
+  const p = document.getElementById('glossaryPanel');
+  const i = document.getElementById('glossaryToggleIcon');
+  const hidden = p.style.display === 'none';
+  p.style.display = hidden ? '' : 'none';
+  i.textContent   = hidden ? '▼' : '▶';
+}
+
+function addTerm() {
+  const ja   = document.getElementById('termJa').value.trim();
+  const en   = document.getElementById('termEn').value.trim();
+  const note = document.getElementById('termNote').value.trim();
+  if (!ja && !en) return;
+  glossary.push({ ja, en, note });
+  saveGlossary();
+  renderGlossary();
+  document.getElementById('termJa').value   = '';
+  document.getElementById('termEn').value   = '';
+  document.getElementById('termNote').value = '';
+}
+
+function deleteTerm(idx) {
+  glossary.splice(idx, 1);
+  saveGlossary();
+  renderGlossary();
+}
+
+function saveGlossary() {
+  localStorage.setItem('interpreterGlossary', JSON.stringify(glossary));
+}
+
+function renderGlossary() {
+  const el = document.getElementById('termList');
+  if (glossary.length === 0) {
+    el.innerHTML = '<span style="color:var(--subtext);font-size:0.8rem;">まだ用語が登録されていません</span>';
+    return;
+  }
+  el.innerHTML = glossary.map((t, i) => `
+    <div style="display:inline-flex;align-items:center;gap:6px;background:var(--bg);border:1px solid var(--border);border-radius:20px;padding:4px 10px;font-size:0.82rem;">
+      <span style="color:var(--accent);">${escHtml(t.ja)}</span>
+      ${t.en ? `<span style="color:var(--subtext);">→</span><span>${escHtml(t.en)}</span>` : ''}
+      ${t.note ? `<span style="color:var(--subtext);font-size:0.75rem;">(${escHtml(t.note)})</span>` : ''}
+      <span onclick="deleteTerm(${i})" style="cursor:pointer;color:var(--danger);font-size:0.9rem;margin-left:2px;">✕</span>
+    </div>
+  `).join('');
+}
+
+function glossaryPrompt() {
+  if (glossary.length === 0) return '';
+  const lines = glossary
+    .filter(t => t.ja || t.en)
+    .map(t => `・${t.ja || ''}${t.en ? ' = ' + t.en : ''}${t.note ? '（' + t.note + '）' : ''}`)
+    .join('\n');
+  return `\n\n【専門用語集 — 必ずこの対訳を使うこと】\n${lines}`;
+}
+
+// 文字起こし補正
+async function doFix() {
+  if (!finalText.trim()) return;
+  const btn = document.getElementById('fixBtn');
+  btn.disabled = true;
+  btn.textContent = '⏳ 補正中…';
+  setStat('transStatus', '<span class="spin"></span> 文字起こし補正中…');
+  try {
+    const glossLine = glossaryPrompt();
+    const prompt = `以下は音声認識で書き起こしたテキストです。誤認識や言い間違いを自然な日本語に補正してください。文章の意味は変えず、明らかな誤字・言葉の断片・不自然な箇所だけ修正してください。補正後のテキストのみ返してください。${glossLine}\n\n${finalText}`;
+    const result = await callAI(prompt);
+    finalText = result;
+    renderTranscript(finalText, '');
+    setStat('transStatus', '✓ 補正完了');
+    lastTranslatedText = ''; // 再翻訳を促す
+  } catch(e) {
+    setStat('transStatus', `⚠️ ${e.message}`);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📝 文字起こし補正';
+  }
+}
+
+// 初期描画
+renderGlossary();
+
+const COLORS = ['#4493f8','#a371f7','#3fb950','#d29922','#f78166','#79c0ff','#c9d1d9'];
+
+// ════════════════════════════════════════════════
+//  LANGUAGE HELPERS
+// ════════════════════════════════════════════════
+function getLang()   { return document.getElementById('inputLang').value; }
+function isJapInput(){ return getLang() === 'ja-JP'; }
+
+function onLangChange() {
+  const ja = isJapInput();
+  document.getElementById('origLabel').textContent  = ja ? '📝 原文（日本語）'  : '📝 Original (English)';
+  document.getElementById('transLabel').textContent = ja ? '🌐 翻訳（英語）'    : '🌐 翻訳（日本語）';
+}
+
+// ════════════════════════════════════════════════
+//  RECORDING — Web Speech API (Chrome) or
+//              MediaRecorder + Gemini (iOS/他)
+// ════════════════════════════════════════════════
+let mediaRecorder  = null;
+let audioChunks    = [];
+let chunkTimer     = null;
+let audioStream    = null;
+const CHUNK_SEC    = 25; // 秒ごとにGeminiへ送信
+
+const hasWebSpeech = !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+
+function toggleRecording() {
+  isRecording ? stopRec() : startRec();
+}
+
+function startRec() {
+  if (!document.getElementById('apiKey').value.trim()) {
+    alert('先にGemini API Keyを入力してください。');
+    return;
+  }
+  hasWebSpeech ? startWebSpeech() : startMediaRec();
+}
+
+// ── Web Speech API (Chrome desktop) ──────────────
+function startWebSpeech() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  recognition = new SR();
+  recognition.continuous     = true;
+  recognition.interimResults = true;
+  recognition.lang           = getLang();
+
+  recognition.onstart = () => {
+    isRecording = true;
+    setBtn('recordBtn','⏹️ 録音停止','btn-red pulsing');
+    setStatus('🔴 録音中（リアルタイム）', 'on');
+    document.getElementById('transBtn').disabled = false;
+  };
+
+  recognition.onresult = e => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+      else                       interim   += e.results[i][0].transcript;
+    }
+    renderTranscript(finalText, interim);
+    scheduleAutoTranslate();
+  };
+
+  recognition.onerror = e => {
+    if (e.error !== 'no-speech') setStatus(`⚠️ ${e.error}`, 'err');
+  };
+
+  recognition.onend = () => {
+    if (isRecording) { try { recognition.start(); } catch(_) {} }
+  };
+
+  recognition.start();
+}
+
+// ── MediaRecorder + Gemini (iOS / Safari / 他) ───
+async function startMediaRec() {
+  if (!navigator.mediaDevices?.getUserMedia) {
+    alert('このブラウザはマイクに対応していません。');
+    return;
+  }
+  // iOSはHTTPSが必要
+  if (location.protocol !== 'https:' && location.hostname !== 'localhost') {
+    alert('⚠️ iOSでマイクを使うにはHTTPS接続が必要です。\n\nファイルをGitHub Pagesなどに置いてhttps://〜でアクセスしてください。\n\n※ テキスト手動入力は今すぐ使えます。');
+    return;
+  }
+  try {
+    audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch(e) {
+    const isNotAllowed = e.name === 'NotAllowedError' || e.message.includes('not-allowed');
+    if (isNotAllowed) {
+      alert('🎤 マイクの許可が必要です。\n\n【iPhoneの設定方法】\n設定 → Safari → マイク → このサイトを「許可」\n\nまたは\n設定 → プライバシーとセキュリティ → マイク → Safari をオン\n\n設定変更後、ページをリロードして再度お試しください。');
+    } else {
+      alert('マイクエラー: ' + e.message);
+    }
+    return;
+  }
+
+  isRecording = true;
+  setBtn('recordBtn','⏹️ 録音停止','btn-red pulsing');
+  setStatus(`🔴 録音中（${CHUNK_SEC}秒ごとに文字起こし）`, 'on');
+  document.getElementById('transBtn').disabled = false;
+  recordChunk();
+}
+
+function recordChunk() {
+  if (!isRecording) return;
+
+  audioChunks = [];
+  const mimeType = getBestMime();
+  mediaRecorder = mimeType
+    ? new MediaRecorder(audioStream, { mimeType })
+    : new MediaRecorder(audioStream);
+
+  mediaRecorder.ondataavailable = e => { if (e.data.size > 0) audioChunks.push(e.data); };
+
+  mediaRecorder.onstop = async () => {
+    if (audioChunks.length > 0) await transcribeChunk();
+    if (isRecording) recordChunk(); // 次のチャンクへ
+  };
+
+  mediaRecorder.start();
+  chunkTimer = setTimeout(() => {
+    if (mediaRecorder?.state === 'recording') mediaRecorder.stop();
+  }, CHUNK_SEC * 1000);
+}
+
+async function transcribeChunk() {
+  const mimeType  = mediaRecorder.mimeType || 'audio/mp4';
+  const blob      = new Blob(audioChunks, { type: mimeType });
+  const base64    = await blobToBase64(blob);
+  const lang      = isJapInput() ? '日本語' : '英語';
+  const key       = document.getElementById('apiKey').value.trim();
+  const model     = document.getElementById('modelName').value;
+
+  setStat('transStatus', '<span class="spin"></span> 音声を文字起こし中…');
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { text: `この音声を${lang}で文字起こしして、テキストのみ返してください。無音・話し声なしの場合は何も返さないでください。${glossaryPrompt()}` },
+              { inlineData: { mimeType: mimeType.split(';')[0], data: base64 } }
+            ]
+          }]
+        })
+      }
+    );
+    if (res.ok) {
+      const data = await res.json();
+      const text = (data.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+      if (text) {
+        finalText += (finalText ? '\n' : '') + text;
+        renderTranscript(finalText, '');
+        scheduleAutoTranslate();
+        document.getElementById('fixBtn').disabled = false;
+        document.getElementById('mmBtn').disabled  = false;
+      }
+      setStat('transStatus', '✓ 文字起こし完了');
+    } else {
+      const e = await res.json().catch(() => ({}));
+      setStat('transStatus', `⚠️ ${e?.error?.message || '文字起こしエラー'}`);
+    }
+  } catch(e) {
+    setStat('transStatus', `⚠️ ${e.message}`);
+  }
+}
+
+function getBestMime() {
+  const candidates = [
+    'audio/webm;codecs=opus','audio/webm',
+    'audio/mp4','audio/ogg;codecs=opus','audio/ogg'
+  ];
+  return candidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+}
+
+function blobToBase64(blob) {
+  return new Promise((res, rej) => {
+    const r = new FileReader();
+    r.onloadend = () => res(r.result.split(',')[1]);
+    r.onerror   = rej;
+    r.readAsDataURL(blob);
+  });
+}
+
+function stopRec() {
+  isRecording = false;
+  clearTimeout(chunkTimer);
+  // Web Speech
+  if (recognition) { recognition.stop(); recognition = null; }
+  // MediaRecorder
+  if (mediaRecorder?.state === 'recording') mediaRecorder.stop();
+  if (audioStream) { audioStream.getTracks().forEach(t => t.stop()); audioStream = null; }
+
+  setBtn('recordBtn','🎤 録音開始','btn-green');
+  setStatus('待機中', '');
+  if (finalText.trim()) {
+    document.getElementById('mmBtn').disabled  = false;
+    document.getElementById('fixBtn').disabled = false;
+  }
+}
+
+function renderTranscript(fin, interim) {
+  const box = document.getElementById('transcriptBox');
+  box.innerHTML = escHtml(fin) +
+    (interim ? `<span class="interim"> ${escHtml(interim)}</span>` : '');
+  box.scrollTop = box.scrollHeight;
+  document.getElementById('charCount').textContent = `${fin.length} 文字`;
+}
+
+function scheduleAutoTranslate() {
+  const delay = parseInt(document.getElementById('autoDelay').value);
+  if (!delay) return;
+  clearTimeout(autoTimer);
+  autoTimer = setTimeout(() => {
+    if (finalText.trim()) translateNow(finalText);
+  }, delay);
+}
+
+// ════════════════════════════════════════════════
+//  MANUAL TEXT
+// ════════════════════════════════════════════════
+function addManualText() {
+  const ta = document.getElementById('manualInput');
+  const txt = ta.value.trim();
+  if (!txt) return;
+  finalText += (finalText ? '\n' : '') + txt;
+  ta.value = '';
+  renderTranscript(finalText, '');
+  document.getElementById('transBtn').disabled = false;
+  document.getElementById('mmBtn').disabled    = false;
+}
+
+// ════════════════════════════════════════════════
+//  GEMINI API
+// ════════════════════════════════════════════════
+async function callAI(prompt, attempt = 0) {
+  const key   = document.getElementById('apiKey').value.trim();
+  const model = document.getElementById('modelName').value;
+  const MAX_RETRIES = 4;
+
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { temperature: 0.25 }
+      })
+    }
+  );
+
+  if (!res.ok) {
+    const e   = await res.json().catch(() => ({}));
+    const msg = e?.error?.message || `HTTP ${res.status}`;
+
+    // サーバー混雑 → 自動リトライ
+    if (msg.includes('high demand') || msg.includes('overloaded') || res.status === 503 || res.status === 429) {
+      if (attempt < MAX_RETRIES) {
+        const wait = [10, 20, 40, 60][attempt];
+        setStat('transStatus', `⏳ サーバー混雑中… ${wait}秒後に自動再試行 (${attempt+1}/${MAX_RETRIES})`);
+        await new Promise(r => setTimeout(r, wait * 1000));
+        return callAI(prompt, attempt + 1);
+      }
+      throw new Error('⛔ Geminiサーバーが混雑中です。時間をおいて再試行してください（夜間・早朝が安定しやすいです）。');
+    }
+    if (msg.includes('quota') || msg.includes('limit: 0')) {
+      throw new Error('⛔ API上限です。Google Cloud Consoleでクォータを確認してください。');
+    }
+    if (msg.includes('not found') || msg.includes('not supported')) {
+      throw new Error(`⛔ モデル "${model}" は使用できません。「🔑 APIテスト」でモデル一覧を取得してください。`);
+    }
+    if (msg.includes('API_KEY') || msg.includes('invalid')) {
+      throw new Error('⛔ APIキーが無効です。');
+    }
+    throw new Error(msg);
+  }
+
+  const data = await res.json();
+  return data.candidates[0].content.parts[0].text;
+}
+
+async function testApi() {
+  const key = document.getElementById('apiKey').value.trim();
+  if (!key) { alert('APIキーを入力してください'); return; }
+  setStat('transStatus', '<span class="spin"></span> 利用可能なモデルを取得中…');
+  try {
+    const res  = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${key}&pageSize=50`
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      setStat('transStatus', `⛔ ${data?.error?.message || 'APIエラー'}`);
+      return;
+    }
+    // generateContent対応モデルだけ抽出
+    const models = (data.models || [])
+      .filter(m => m.supportedGenerationMethods?.includes('generateContent'))
+      .map(m => m.name.replace('models/', ''));
+
+    if (models.length === 0) {
+      setStat('transStatus', '⚠️ 使えるモデルが見つかりません');
+      return;
+    }
+
+    // ドロップダウンを実際のモデル一覧で上書き
+    const sel = document.getElementById('modelName');
+    sel.innerHTML = models.map(m => `<option value="${m}">${m}</option>`).join('');
+
+    setStat('transStatus', `✅ ${models.length}件のモデルを取得。ドロップダウンを更新しました！`);
+  } catch(e) {
+    setStat('transStatus', `⚠️ ネットワークエラー: ${e.message}`);
+  }
+}
+
+// ════════════════════════════════════════════════
+//  TRANSLATION
+// ════════════════════════════════════════════════
+async function doTranslate() {
+  if (!finalText.trim()) return;
+  await translateNow(finalText);
+}
+
+async function translateNow(text) {
+  // 前回と同じテキストなら翻訳しない（API節約）
+  if (text.trim() === lastTranslatedText) return;
+
+  const src = isJapInput() ? '日本語' : '英語';
+  const tgt = isJapInput() ? '英語'   : '日本語';
+  setStat('transStatus', '<span class="spin"></span> 翻訳中…');
+
+  try {
+    const prompt = `以下の${src}テキストを${tgt}に翻訳してください。ビジネスコンサルティングの会話です。翻訳文のみ返してください。${glossaryPrompt()}\n\n${text}`;
+    const result = await callAI(prompt);
+    lastTranslation    = result;
+    lastTranslatedText = text.trim();
+
+    const box = document.getElementById('translationBox');
+    box.textContent = result;
+    box.scrollTop = box.scrollHeight;
+    setStat('transStatus', '✓ 更新済み');
+  } catch(e) {
+    if (!e.message.startsWith('COOLDOWN:')) {
+      setStat('transStatus', `⚠️ ${e.message}`);
+    }
+  }
+}
+
+// ════════════════════════════════════════════════
+//  MIND MAP GENERATION
+// ════════════════════════════════════════════════
+async function doMindMap() {
+  if (!finalText.trim()) { alert('まずテキストを入力・録音してください'); return; }
+
+  const btn = document.getElementById('mmBtn');
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spin"></span> 生成中…';
+  setStat('summaryStatus', '<span class="spin"></span> 要約＆マインドマップ生成中…');
+
+  try {
+    const src = isJapInput() ? '日本語' : '英語';
+    const prompt = `
+以下のビジネス会議の${src}テキストを分析してください。
+
+テキスト:
+${finalText}
+
+以下のJSON形式のみを返してください（コードブロック不要）。
+{
+  "summary_ja": "100文字以内の日本語要約",
+  "summary_en": "English summary within 80 words",
+  "mindmap_ja": {
+    "name": "中心テーマ（10文字以内）",
+    "children": [
+      { "name": "トピック1（8文字以内）", "children": [{"name":"詳細1-1"},{"name":"詳細1-2"}] },
+      { "name": "トピック2（8文字以内）", "children": [{"name":"詳細2-1"}] },
+      { "name": "トピック3（8文字以内）", "children": [{"name":"詳細3-1"},{"name":"詳細3-2"}] }
+    ]
+  },
+  "mindmap_en": {
+    "name": "Central Theme",
+    "children": [
+      { "name": "Topic 1", "children": [{"name":"Detail 1-1"},{"name":"Detail 1-2"}] },
+      { "name": "Topic 2", "children": [{"name":"Detail 2-1"}] },
+      { "name": "Topic 3", "children": [{"name":"Detail 3-1"},{"name":"Detail 3-2"}] }
+    ]
+  }
+}
+`.trim();
+
+    let raw = await callAI(prompt);
+    // Strip markdown fences if present
+    raw = raw.replace(/```json\s*/gi,'').replace(/```\s*/g,'').trim();
+
+    const parsed = JSON.parse(raw);
+
+    // Summary
+    document.getElementById('summaryBox').textContent =
+      `【日本語】\n${parsed.summary_ja}\n\n【English】\n${parsed.summary_en}`;
+    setStat('summaryStatus', '✓ 完了');
+
+    mmDataJa = parsed.mindmap_ja;
+    mmDataEn = parsed.mindmap_en;
+
+    document.getElementById('saveSvgBtn').disabled = false;
+    renderCurrentMM();
+
+  } catch(e) {
+    setStat('summaryStatus', `⚠️ ${e.message}`);
+    console.error(e);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '🗺️ 要約＆マインドマップ';
+  }
+}
+
+// ════════════════════════════════════════════════
+//  TAB SWITCH
+// ════════════════════════════════════════════════
+function switchTab(lang) {
+  currentTab = lang;
+  document.getElementById('tabJa').classList.toggle('active', lang==='ja');
+  document.getElementById('tabEn').classList.toggle('active', lang==='en');
+  renderCurrentMM();
+}
+
+// ════════════════════════════════════════════════
+//  D3 MIND MAP RENDERER
+// ════════════════════════════════════════════════
+function renderCurrentMM() {
+  const data = currentTab === 'ja' ? mmDataJa : mmDataEn;
+  if (!data) return;
+  document.getElementById('mmPlaceholder').style.display = 'none';
+  const svg = document.getElementById('mmSvg');
+  svg.style.display = 'block';
+  drawTree(data, '#mmSvg');
+}
+
+function drawTree(data, selector) {
+  const el  = document.querySelector(selector);
+  const W   = el.parentElement.clientWidth  || 900;
+  const H   = 520;
+  const marginL = 160;
+
+  const svg = d3.select(selector);
+  svg.selectAll('*').remove();
+  svg.attr('width', W).attr('height', H);
+
+  // Background
+  svg.append('rect').attr('width', W).attr('height', H)
+     .attr('fill', '#0d1117');
+
+  const g = svg.append('g').attr('transform', `translate(${marginL}, ${H/2})`);
+
+  // Zoom & pan
+  svg.call(
+    d3.zoom().scaleExtent([0.25, 4]).on('zoom', ev => {
+      g.attr('transform', ev.transform);
+    })
+  );
+
+  const tree   = d3.tree().size([H - 100, W - marginL - 120]);
+  const root   = d3.hierarchy(data);
+  tree(root);
+
+  // ── Links ──
+  g.selectAll('.mm-link')
+    .data(root.links())
+    .enter().append('path')
+    .attr('class','mm-link')
+    .attr('stroke', d => COLORS[d.target.depth % COLORS.length])
+    .attr('d', d3.linkHorizontal().x(d=>d.y).y(d=>d.x));
+
+  // ── Nodes ──
+  const node = g.selectAll('.mm-node')
+    .data(root.descendants())
+    .enter().append('g')
+    .attr('class','mm-node')
+    .attr('transform', d => `translate(${d.y},${d.x})`);
+
+  const r = d => d.depth === 0 ? 9 : 5;
+  const col = d => COLORS[d.depth % COLORS.length];
+
+  // Circle
+  node.append('circle')
+    .attr('r', r)
+    .attr('fill', col);
+
+  // Label background + text
+  node.each(function(d) {
+    const g2 = d3.select(this);
+    const anchor = d.children ? 'end' : 'start';
+    const xOff   = d.children ? -(r(d)+6) : (r(d)+6);
+    const txt    = d.data.name || '';
+
+    // Temporary text to measure
+    const t = g2.append('text')
+      .attr('x', xOff).attr('y', 0)
+      .attr('dy','0.32em')
+      .attr('text-anchor', anchor)
+      .attr('font-size', d.depth===0 ? 14 : 12)
+      .attr('font-weight', d.depth===0 ? 700 : 400)
+      .text(txt);
+
+    try {
+      const bb = t.node().getBBox();
+      g2.insert('rect','text')
+        .attr('x', bb.x - 4).attr('y', bb.y - 2)
+        .attr('width', bb.width + 8).attr('height', bb.height + 4)
+        .attr('fill','#161b22').attr('rx', 3).attr('opacity', 0.85);
+    } catch(_) {}
+  });
+}
+
+// ════════════════════════════════════════════════
+//  SAVE FUNCTIONS
+// ════════════════════════════════════════════════
+function saveSvg() {
+  const svgEl  = document.getElementById('mmSvg');
+  const lang   = currentTab === 'ja' ? 'ja' : 'en';
+  const serial = new XMLSerializer().serializeToString(svgEl);
+  download(serial, `mindmap_${lang}_${dateStr()}.svg`, 'image/svg+xml');
+}
+
+function saveHtml() {
+  const data = currentTab === 'ja' ? mmDataJa : mmDataEn;
+  if (!data) { alert('先にマインドマップを生成してください'); return; }
+
+  const summary = document.getElementById('summaryBox').textContent;
+  const lang    = currentTab === 'ja' ? '日本語' : 'English';
+  const svgContent = new XMLSerializer().serializeToString(document.getElementById('mmSvg'));
+
+  const html = `<!DOCTYPE html>
+<html lang="ja"><head><meta charset="UTF-8">
+<title>マインドマップ (${lang}) — ${dateStr()}</title>
+<style>
+body { background:#0d1117; color:#e6edf3; font-family:-apple-system,sans-serif; padding:30px; max-width:900px; margin:0 auto; }
+h1 { font-size:1.4rem; margin-bottom:6px; color:#4493f8; }
+.date { color:#7d8590; font-size:.8rem; margin-bottom:20px; }
+.summary { background:#161b22; border:1px solid #30363d; border-radius:8px; padding:14px; white-space:pre-wrap; font-size:.9rem; line-height:1.7; margin-bottom:24px; }
+svg { width:100%; border:1px solid #30363d; border-radius:8px; }
+</style></head><body>
+<h1>🗺️ マインドマップ — ${lang}</h1>
+<div class="date">生成日時: ${new Date().toLocaleString('ja-JP')}</div>
+<div class="summary">${escHtml(summary)}</div>
+${svgContent}
+</body></html>`;
+
+  download(html, `mindmap_${currentTab}_${dateStr()}.html`, 'text/html');
+}
+
+function saveSession() {
+  const obj = {
+    date        : new Date().toISOString(),
+    inputLang   : getLang(),
+    transcript  : finalText,
+    translation : lastTranslation,
+    summary     : document.getElementById('summaryBox').textContent,
+    mindMapJa   : mmDataJa,
+    mindMapEn   : mmDataEn
+  };
+  download(JSON.stringify(obj, null, 2), `session_${dateStr()}.json`, 'application/json');
+}
+
+function download(content, filename, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  URL.revokeObjectURL(url);
+}
+
+// ════════════════════════════════════════════════
+//  CLEAR
+// ════════════════════════════════════════════════
+function clearAll() {
+  if (!confirm('すべてクリアしますか？')) return;
+  finalText = ''; lastTranslation = ''; lastTranslatedText = '';
+  mmDataJa = null; mmDataEn = null;
+  const ph = s => `<span class="placeholder">${s}</span>`;
+  document.getElementById('transcriptBox').innerHTML  = ph('ここに音声文字起こしが表示されます…');
+  document.getElementById('translationBox').innerHTML = ph('翻訳結果がここに表示されます…');
+  document.getElementById('summaryBox').innerHTML     = ph('「要約＆マインドマップ」ボタンを押すと要約が表示されます…');
+  document.getElementById('charCount').textContent = '0 文字';
+  setStat('transStatus',''); setStat('summaryStatus','');
+  document.getElementById('transBtn').disabled = true;
+  document.getElementById('mmBtn').disabled    = true;
+  document.getElementById('saveSvgBtn').disabled = true;
+  document.getElementById('mmSvg').style.display = 'none';
+  document.getElementById('mmPlaceholder').style.display = 'flex';
+}
+
+// ════════════════════════════════════════════════
+//  HELPERS
+// ════════════════════════════════════════════════
+function setBtn(id, label, cls) {
+  const b = document.getElementById(id);
+  b.textContent = label;
+  b.className = 'btn ' + cls;
+}
+function setStatus(msg, cls) {
+  const el = document.getElementById('statusBadge');
+  el.textContent = msg;
+  el.className = 'status-badge ' + cls;
+}
+function setStat(id, html) {
+  document.getElementById(id).innerHTML = html;
+}
+function escHtml(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function dateStr() {
+  return new Date().toISOString().slice(0,10);
+}
+
+// Resize handler
+window.addEventListener('resize', () => {
+  if (mmDataJa || mmDataEn) renderCurrentMM();
+});
+</script>
+</body>
+</html>
